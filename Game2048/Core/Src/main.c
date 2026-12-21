@@ -52,7 +52,7 @@
 #define SDRAM_MODEREG_WRITEBURST_MODE_PROGRAMMED ((uint16_t)0x0000)
 #define SDRAM_MODEREG_WRITEBURST_MODE_SINGLE     ((uint16_t)0x0200)
 
-#define I2C3_TIMEOUT_MAX                    0x3000 /*<! The value of the maximal timeout for I2C waiting loops */
+#define I2C3_TIMEOUT_MAX                    50 /*<! Timeout (ms) cho mỗi giao dịch I2C cảm ứng */
 #define SPI5_TIMEOUT_MAX                    0x1000
 /* USER CODE END PD */
 
@@ -138,6 +138,7 @@ void                      IOE_Delay(uint32_t Delay);
 void                      IOE_Write(uint8_t Addr, uint8_t Reg, uint8_t Value);
 uint8_t                   IOE_Read(uint8_t Addr, uint8_t Reg);
 uint16_t                  IOE_ReadMultiple(uint8_t Addr, uint8_t Reg, uint8_t *pBuffer, uint16_t Length);
+static void               I2C3_BusRecover(void);
 
 /* USER CODE END PFP */
 
@@ -431,7 +432,8 @@ static void MX_I2C3_Init(void)
 {
 
   /* USER CODE BEGIN I2C3_Init 0 */
-
+  /* STMPE811 có thể giữ SDA ở mức thấp sau khi sụt nguồn: gỡ kẹt bus trước khi bật I2C3 */
+  I2C3_BusRecover();
   /* USER CODE END I2C3_Init 0 */
 
   /* USER CODE BEGIN I2C3_Init 1 */
@@ -717,6 +719,51 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+/**
+  * @brief  Gỡ kẹt bus I2C3 (SCL = PA8, SDA = PC9): phát tối đa 9 xung SCL
+  *         cho tới khi SDA được nhả, rồi tạo điều kiện STOP.
+  */
+static void I2C3_BusDelay(void)
+{
+  for (volatile uint32_t i = 0; i < 200; i++) { } /* ~5 us ở 180 MHz */
+}
+
+static void I2C3_BusRecover(void)
+{
+  GPIO_InitTypeDef gpio = {0};
+
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_9, GPIO_PIN_SET);
+  gpio.Mode  = GPIO_MODE_OUTPUT_OD;
+  gpio.Pull  = GPIO_PULLUP;
+  gpio.Speed = GPIO_SPEED_FREQ_LOW;
+  gpio.Pin   = GPIO_PIN_8;
+  HAL_GPIO_Init(GPIOA, &gpio);
+  gpio.Pin   = GPIO_PIN_9;
+  HAL_GPIO_Init(GPIOC, &gpio);
+  I2C3_BusDelay();
+
+  for (int i = 0; i < 9 && HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_9) == GPIO_PIN_RESET; i++)
+  {
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_RESET);
+    I2C3_BusDelay();
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_SET);
+    I2C3_BusDelay();
+  }
+
+  /* STOP: SDA thấp -> cao trong khi SCL cao */
+  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_9, GPIO_PIN_RESET);
+  I2C3_BusDelay();
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_SET);
+  I2C3_BusDelay();
+  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_9, GPIO_PIN_SET);
+  I2C3_BusDelay();
+  /* HAL_I2C_MspInit sẽ chuyển 2 chân về AF4 và reset khối I2C3 */
+}
+
 /**
   * @brief  Perform the SDRAM external memory initialization sequence
   * @param  hsdram: SDRAM handle

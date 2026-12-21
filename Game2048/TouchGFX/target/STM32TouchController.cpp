@@ -53,7 +53,10 @@ void STM32TouchController::init()
      * Initialize touch controller and driver
      *
      */
-    BSP_TS_Init(240, 320);
+    /* Thử vài lần: STMPE811 có thể chưa sẵn sàng ngay sau khi gỡ kẹt bus */
+    for (int i = 0; i < 3 && BSP_TS_Init(240, 320) != TS_OK; i++)
+    {
+    }
 }
 
 bool STM32TouchController::sampleTouch(int32_t& x, int32_t& y)
@@ -68,6 +71,10 @@ bool STM32TouchController::sampleTouch(int32_t& x, int32_t& y)
      * By default sampleTouch is called every tick, this can be adjusted by HAL::setTouchSampleRate(int8_t);
      *
      */
+    if (TsDrv == 0)
+    {
+        return false; /* Cảm ứng chưa khởi tạo được: bỏ qua, giao diện vẫn chạy */
+    }
     TS_StateTypeDef state;
     BSP_TS_GetState(&state);
     if (state.TouchDetected)
